@@ -165,6 +165,148 @@ function isAuthenticated(req) {
   return activeSessions.has(cookies.session);
 }
 
+// ── Prayer requests → Slack (PCO webhook receiver) ───────────────────────────
+// Planning Center calls POST /webhooks/pco/form-submission whenever a form is
+// submitted (webhook event people.v2.events.form_submission.created). We verify
+// the signature, read the submission back from PCO (GET only), and post the
+// "Ask God" / "Thank God" answers to a private Slack channel.
+// Setup steps: README.md → "Prayer requests to Slack".
+const PRAYER_FORMS = {
+  "534490": { name: "Connect Card",        ask: "4186658", thank: "4186665" },
+  "503695": { name: "Ask God / Thank God", ask: "3883147", thank: "3883249" },
+};
+const PCO_WEBHOOK_SECRET       = _earlyEnv.PCO_WEBHOOK_SECRET || process.env.PCO_WEBHOOK_SECRET || null;
+const SLACK_PRAYER_WEBHOOK_URL = _earlyEnv.SLACK_PRAYER_WEBHOOK_URL || process.env.SLACK_PRAYER_WEBHOOK_URL || null;
+// Which forms are forwarded. Default: Connect Card only.
+const PRAYER_FORM_IDS = (_earlyEnv.PRAYER_FORM_IDS || process.env.PRAYER_FORM_IDS || "534490")
+  .split(",").map(s => s.trim()).filter(id => PRAYER_FORMS[id]);
+const prayerSeen = new Map(); // submission id → timestamp, so PCO retries never double-post
+
+function verifyPcoSignature(rawBody, signature) {
+  if (!PCO_WEBHOOK_SECRET || !signature) return false;
+  const crypto = require("crypto");
+  const expected = Buffer.from(crypto.createHmac("sha256", PCO_WEBHOOK_SECRET).update(rawBody).digest("hex"));
+  const given = Buffer.from(String(signature).trim());
+  return expected.length === given.length && crypto.timingSafeEqual(expected, given);
+}
+
+function slackEscape(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function slackQuote(s) {
+  let t = slackEscape(String(s).trim());
+  if (t.length > 2800) t = t.slice(0, 2800) + "…";
+  return t.split("\n").map(l => "> " + l).join("\n");
+}
+
+function postToSlack(webhookUrl, message) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(webhookUrl);
+    const body = JSON.stringify(message);
+    const req = (u.protocol === "http:" ? http : https).request(
+      { hostname: u.hostname, port: u.port || undefined, path: u.pathname + u.search, method: "POST",
+        headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) } },
+      (res) => {
+        let d = "";
+        res.on("data", c => (d += c));
+        res.on("end", () => (res.statusCode >= 200 && res.statusCode < 300)
+          ? resolve() : reject(new Error("Slack returned HTTP " + res.statusCode + ": " + d.slice(0, 200))));
+      }
+    );
+    req.setTimeout(10000, () => req.destroy(new Error("Slack request timed out")));
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+// Handles one webhook delivery. Returns a short status string; throws if the
+// submission could not be read or Slack refused it (so PCO retries later).
+async function handlePrayerDelivery(delivery) {
+  const attrs = (delivery && delivery.attributes) || {};
+  if (attrs.name !== "people.v2.events.form_submission.created") return "ignored-event";
+  const payload = typeof attrs.payload === "string" ? JSON.parse(attrs.payload) : (attrs.payload || {});
+  const sub = payload.data || {};
+  const subId = String(sub.id || "");
+  if (!/^\d+$/.test(subId)) return "no-submission-id";
+  if (prayerSeen.has(subId)) return "duplicate";
+
+  // The payload normally names the form; if it doesn't, try each forwarded form.
+  const rel = sub.relationships && sub.relationships.form && sub.relationships.form.data;
+  const payloadFormId = rel && rel.id ? String(rel.id) : null;
+  if (payloadFormId && !PRAYER_FORM_IDS.includes(payloadFormId)) return "other-form";
+  const candidates = payloadFormId ? [payloadFormId] : PRAYER_FORM_IDS;
+
+  let formId = null, full = null;
+  for (const fid of candidates) {
+    const r = await pcoFetch("/people/v2/forms/" + fid + "/form_submissions/" + subId + "?include=form_submission_values,person");
+    if (r.status === 200) { formId = fid; full = r.body; break; }
+    if (r.status !== 404) throw new Error("PCO returned HTTP " + r.status + " reading submission " + subId);
+  }
+  if (!full) return "other-form";
+
+  const cfg = PRAYER_FORMS[formId];
+  const answers = { ask: [], thank: [] };
+  let personName = null;
+  for (const inc of full.included || []) {
+    if (inc.type === "Person") personName = (inc.attributes && inc.attributes.name) || personName;
+    if (inc.type !== "FormSubmissionValue") continue;
+    const fieldRel = inc.relationships && inc.relationships.form_field && inc.relationships.form_field.data;
+    const value = ((inc.attributes && inc.attributes.display_value) || "").trim();
+    if (!fieldRel || !value) continue;
+    if (fieldRel.id === cfg.ask) answers.ask.push(value);
+    if (fieldRel.id === cfg.thank) answers.thank.push(value);
+  }
+  prayerSeen.set(subId, Date.now());
+  if (prayerSeen.size > 2000) prayerSeen.delete(prayerSeen.keys().next().value);
+  if (!answers.ask.length && !answers.thank.length) return "no-prayer-content";
+
+  const when = new Date((full.data.attributes && full.data.attributes.created_at) || Date.now())
+    .toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const header = "*" + slackEscape(personName || "Someone") + "* · " + cfg.name + " · " + when;
+  const parts = [];
+  if (answers.ask.length)   parts.push("🙏 *Ask God*\n" + slackQuote(answers.ask.join("\n")));
+  if (answers.thank.length) parts.push("🙌 *Thank God*\n" + slackQuote(answers.thank.join("\n")));
+  try {
+    await postToSlack(SLACK_PRAYER_WEBHOOK_URL, {
+      text: "New prayer card from " + (personName || "someone"),
+      blocks: [{ type: "section", text: { type: "mrkdwn", text: header } }]
+        .concat(parts.map(t => ({ type: "section", text: { type: "mrkdwn", text: t } })))
+        .concat([{ type: "divider" }]),
+    });
+  } catch (e) {
+    prayerSeen.delete(subId); // let PCO's retry try again
+    throw e;
+  }
+  return "posted";
+}
+
+function handlePcoFormWebhook(req, res) {
+  const chunks = [];
+  let size = 0, tooBig = false;
+  req.on("data", c => { size += c.length; if (size > 1e6) tooBig = true; else chunks.push(c); });
+  req.on("end", async () => {
+    const reply = (code, obj) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
+    if (tooBig) return reply(413, { error: "Payload too large" });
+    if (!PCO_WEBHOOK_SECRET || !SLACK_PRAYER_WEBHOOK_URL || !savedCreds) {
+      console.log("⚠ Prayer webhook called but PCO_WEBHOOK_SECRET / SLACK_PRAYER_WEBHOOK_URL / PCO credentials are not all set");
+      return reply(503, { error: "Prayer webhook is not configured" });
+    }
+    const raw = Buffer.concat(chunks);
+    if (!verifyPcoSignature(raw, req.headers["x-pco-webhooks-authenticity"])) return reply(401, { error: "Bad signature" });
+    try {
+      const body = JSON.parse(raw.toString("utf8"));
+      const results = [];
+      for (const delivery of [].concat(body.data || [])) results.push(await handlePrayerDelivery(delivery));
+      console.log("🙏 Prayer webhook: " + (results.join(", ") || "empty"));
+      return reply(200, { ok: true, results });
+    } catch (e) {
+      console.log("⚠ Prayer webhook failed: " + e.message);
+      return reply(500, { error: "Processing failed" }); // PCO will retry
+    }
+  });
+}
+
 // ── READ-ONLY GUARD ──────────────────────────────────────────────────────────
 // This dashboard must never modify Planning Center data. Every request to PCO
 // goes through assertPcoReadOnly(); anything other than GET throws before a
@@ -1773,6 +1915,12 @@ const server = http.createServer(async (req, res) => {
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
   if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
+
+  // PCO webhook receiver — sits before the staff login because Planning Center
+  // can't log in; it is authenticated by its HMAC signature instead.
+  if (req.method === "POST" && parsed.pathname === "/webhooks/pco/form-submission") {
+    return handlePcoFormWebhook(req, res);
+  }
 
   // ── Staff login system ──────────────────────────────────────────────────────
   if (req.method === "POST" && parsed.pathname === "/login") {

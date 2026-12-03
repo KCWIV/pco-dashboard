@@ -38,3 +38,23 @@ Press `Ctrl+C` in the terminal window.
 - **Volunteers** — show-up rate, declines, blockouts, first-timers, multi-service volunteers
 - **Attendance** — weekly breakdown table + trend chart
 - **Teams** — per-team coverage cards with color-coded health indicators
+
+## Prayer requests to Slack
+
+Every time someone submits the **Connect Card** in Planning Center, the server posts their "ASK God" and "Thank God" answers to a private Slack channel. Cards with neither answer filled in are skipped.
+
+This needs the deployed (public) copy of the dashboard — Planning Center can't reach `localhost`.
+
+1. **Slack:** go to https://api.slack.com/apps → Create New App → From scratch → **Incoming Webhooks** → turn on → **Add New Webhook to Workspace** → pick the private prayer channel. Copy the webhook URL.
+2. **Planning Center:** go to https://api.planningcenteronline.com/webhooks → add a subscription with URL `https://<your-dashboard-host>/webhooks/pco/form-submission` and tick only **people.v2.events.form_submission.created**. Open the new subscription and copy its **Authenticity Secret**.
+3. **Hosting (Render → Environment):** add
+   ```
+   SLACK_PRAYER_WEBHOOK_URL=<the Slack webhook URL>
+   PCO_WEBHOOK_SECRET=<the Authenticity Secret>
+   ```
+   and redeploy.
+4. Submit a test Connect Card with something in "ASK God". It should appear in Slack within a few seconds.
+
+To also forward the standalone "Ask God / Thank God" form, add `PRAYER_FORM_IDS=534490,503695`.
+
+Treat the Slack webhook URL like a password: anyone who has it can post to the channel.

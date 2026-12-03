@@ -80,6 +80,7 @@ PCO allows corrections to headcounts. We keep only the **latest record per `(eve
 | `/status` | GET | Check if credentials are set |
 | `/data?weeks=N&refresh=1` | GET | Aggregated dashboard data (cache-aware) |
 | `/progress` | GET | SSE stream for real-time pipeline progress |
+| `/webhooks/pco/form-submission` | POST | PCO webhook receiver: posts Connect Card "ASK God" / "Thank God" answers to Slack. HMAC-verified, sits before the staff login |
 | `/debug` | GET | Raw service types, plans, team members samples |
 | `/debug-checkins` | GET | Full Check-Ins API explorer |
 | `/debug-volunteers` | GET | Team member inspector |
@@ -111,6 +112,7 @@ PCO allows corrections to headcounts. We keep only the **latest record per `(eve
 - `server.js` routes every PCO call through `assertPcoReadOnly()`, which throws on any method other than `GET` before a socket is opened. Do not add a second request path that bypasses it.
 - Do not run ad-hoc `curl`/scripts that `POST`, `PATCH`, `PUT` or `DELETE` against `api.planningcenteronline.com` from this project. A `PreToolUse` hook in `.claude/settings.json` blocks such commands; do not disable or work around it.
 - The Personal Access Token in `.env` is **read/write** — PCO cannot scope a PAT. The real lock is to issue the token from a PCO user whose permissions are "Viewer" in each product (People, Services, Check-Ins, Groups, Registrations) and use that token locally and on Render.
+- The prayer-requests webhook subscription is created by hand in the PCO web UI (api.planningcenteronline.com/webhooks), never through the API. The receiver only does `GET`s against PCO; its one outbound `POST` goes to Slack.
 - If a legitimate write is ever needed (e.g. backfilling a missed headcount), it is a separate, explicitly approved task — not something the dashboard or an agent does on its own.
 
 ## Conventions
@@ -133,4 +135,9 @@ PCO allows corrections to headcounts. We keep only the **latest record per `(eve
 PCO_APP_ID=your_app_id
 PCO_SECRET=your_secret
 SKIP_TLS_VERIFY=1
+SLACK_PRAYER_WEBHOOK_URL=   # Slack incoming webhook for the private prayer channel
+PCO_WEBHOOK_SECRET=         # Authenticity Secret of the PCO webhook subscription
+PRAYER_FORM_IDS=534490      # optional; add 503695 for the standalone Ask God / Thank God form
 ```
+
+Form and field IDs for the prayer webhook live in `PRAYER_FORMS` in server.js.
