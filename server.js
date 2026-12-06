@@ -180,6 +180,7 @@ const SLACK_PRAYER_WEBHOOK_URL = _earlyEnv.SLACK_PRAYER_WEBHOOK_URL || process.e
 // Which forms are forwarded. Default: Connect Card only.
 const PRAYER_FORM_IDS = (_earlyEnv.PRAYER_FORM_IDS || process.env.PRAYER_FORM_IDS || "534490")
   .split(",").map(s => s.trim()).filter(id => PRAYER_FORMS[id]);
+let prayerCountCache = null; // { ts, payload } for GET /prayer-count
 const prayerSeen = new Map(); // submission id → timestamp, so PCO retries never double-post
 
 function verifyPcoSignature(rawBody, signature) {
@@ -1968,19 +1969,19 @@ const server = http.createServer(async (req, res) => {
     // Serve the login page for all other requests
     const loginHtml = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
       '<title>CCC Dashboard — Login</title>' +
-      '<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">' +
+      '<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">' +
       '<style>' +
         '*{margin:0;padding:0;box-sizing:border-box}' +
-        'body{font-family:"DM Sans",sans-serif;background:#f8f9fa;display:flex;align-items:center;justify-content:center;min-height:100vh}' +
-        '.login-card{background:#fff;border-radius:16px;box-shadow:0 4px 24px rgba(0,0,0,.08);padding:48px 40px;width:100%;max-width:400px;text-align:center}' +
+        'body{font-family:"Plus Jakarta Sans",system-ui,sans-serif;background:linear-gradient(165deg,#EEF0FA 0%,#E4E8F6 55%,#DDE3F4 100%) fixed;display:flex;align-items:center;justify-content:center;min-height:100vh}' +
+        '.login-card{background:#fff;border-radius:28px;box-shadow:0 10px 40px rgba(70,80,130,.10);padding:48px 40px;width:100%;max-width:400px;text-align:center}' +
         '.login-logo{width:64px;height:64px;margin:0 auto 16px;border-radius:14px;object-fit:contain}' +
-        '.login-title{font-size:22px;font-weight:700;color:#1a1a2e;margin-bottom:4px}' +
-        '.login-sub{font-size:13px;color:#6b7280;margin-bottom:28px}' +
-        '.login-input{width:100%;padding:12px 16px;border:1.5px solid #e5e7eb;border-radius:10px;font-size:15px;font-family:inherit;outline:none;transition:border-color .2s}' +
-        '.login-input:focus{border-color:#5AAEE0}' +
-        '.login-btn{width:100%;padding:12px;background:#1a1a2e;color:#fff;border:none;border-radius:10px;font-size:15px;font-weight:600;font-family:inherit;cursor:pointer;margin-top:16px;transition:background .2s}' +
-        '.login-btn:hover{background:#2d2d44}' +
-        '.login-error{color:#dc2626;font-size:13px;margin-top:12px;display:none}' +
+        '.login-title{font-size:22px;font-weight:700;color:#16181F;margin-bottom:4px;letter-spacing:-.03em}' +
+        '.login-sub{font-size:13px;color:#6B7285;margin-bottom:28px}' +
+        '.login-input{width:100%;padding:12px 16px;border:1.5px solid #ECEEF5;border-radius:12px;font-size:15px;font-family:inherit;outline:none;transition:border-color .2s}' +
+        '.login-input:focus{border-color:#5B5FE8}' +
+        '.login-btn{width:100%;padding:12px;background:#16181F;color:#fff;border:none;border-radius:999px;font-size:15px;font-weight:650;font-family:inherit;cursor:pointer;margin-top:16px;transition:background .2s}' +
+        '.login-btn:hover{background:#2E2E38}' +
+        '.login-error{color:#E25555;font-size:13px;margin-top:12px;display:none}' +
       '</style></head><body>' +
       '<div class="login-card">' +
         '<img src="/logo.png" class="login-logo" alt="CCC" onerror="this.style.display=\'none\'">' +
@@ -2864,6 +2865,27 @@ const server = http.createServer(async (req, res) => {
   }
   function saveFTAssignments(data) {
     fs.writeFileSync(FT_ASSIGNMENTS_FILE, JSON.stringify(data, null, 2));
+  }
+
+  // Prayer cards submitted since Monday 00:00 (church time), for the sidebar card.
+  if (req.method === "GET" && parsed.pathname === "/prayer-count") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    if (!savedCreds) return res.end(JSON.stringify({ count: null }));
+    if (prayerCountCache && Date.now() - prayerCountCache.ts < 15 * 60 * 1000) return res.end(JSON.stringify(prayerCountCache.payload));
+    try {
+      const since = new Date(); since.setHours(0, 0, 0, 0);
+      since.setDate(since.getDate() - ((since.getDay() + 6) % 7));
+      let count = 0;
+      for (const fid of PRAYER_FORM_IDS) {
+        const r = await pcoFetch("/people/v2/forms/" + fid + "/form_submissions?order=-created_at&per_page=100");
+        if (r.status !== 200) throw new Error("HTTP " + r.status);
+        count += (r.body.data || []).filter(d => new Date(d.attributes.created_at) >= since).length;
+      }
+      prayerCountCache = { ts: Date.now(), payload: { count, since: since.toISOString() } };
+      return res.end(JSON.stringify(prayerCountCache.payload));
+    } catch (e) {
+      return res.end(JSON.stringify({ count: null }));
+    }
   }
 
   if (req.method === "GET" && parsed.pathname === "/ft-assignments") {
