@@ -54,7 +54,10 @@ button,input,select{font-family:inherit;}
 .side-role{display:flex;align-items:center;gap:8px;padding:7px 12px;font-size:13px;color:var(--text);}
 .side-role i{width:8px;height:8px;border-radius:2px;flex-shrink:0;}
 .side-role span{margin-left:auto;color:var(--muted);}
-.follow-card{background:#F4F5FB;border-radius:16px;padding:12px 14px;margin:12px 4px 10px;}
+.follow-card{display:block;width:calc(100% - 8px);text-align:left;border:none;font-family:inherit;background:#F4F5FB;border-radius:16px;padding:12px 14px;margin:12px 4px 10px;cursor:pointer;color:inherit;transition:background .15s,box-shadow .15s;}
+.follow-card:hover{background:#ECEEF8;box-shadow:0 2px 8px rgba(70,80,130,.08);}
+.follow-card:focus{outline:none;}
+.follow-card:focus-visible{outline:2px solid var(--brand);outline-offset:2px;}
 .follow-card .t{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:650;margin-bottom:4px;}
 .follow-card .t em{font-style:normal;color:var(--brand);font-weight:600;margin-left:auto;font-size:12px;}
 .follow-card p{font-size:12px;color:var(--muted);line-height:1.4;margin-bottom:8px;}
@@ -131,6 +134,8 @@ button,input,select{font-family:inherit;}
 
 /* ── Panel ──────────────────────────────────────────────────────────────── */
 .panel{background:var(--card);border:none;border-radius:22px;padding:18px 20px;margin-bottom:12px;box-shadow:var(--shadow);}
+.panel:focus{outline:none;}
+.panel:focus-visible{outline:2px solid var(--brand);outline-offset:3px;}
 .panel-title{font-weight:700;font-size:15px;margin-bottom:3px;color:var(--text);display:flex;align-items:center;gap:8px;letter-spacing:-.01em;}
 .panel-title::before{content:none;}
 .panel-sub{color:var(--muted);font-size:13px;margin-bottom:14px;line-height:1.5;}
@@ -467,11 +472,11 @@ input:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(88,86,232,.15);}
       </a>
     </nav>
     <div class="sidebar-footer">
-      <div class="follow-card" id="follow-card">
+      <button type="button" class="follow-card" id="follow-card" onclick="openFollowUps()" aria-label="Open follow-ups">
         <div class="t">Follow-ups<em id="follow-count"></em></div>
         <p id="follow-copy">People who still need a person this week will show here.</p>
         <div class="bar"><i id="follow-bar" style="width:0%"></i></div>
-      </div>
+      </button>
       <div class="me-chip">
         <div class="av" style="background:#8B7CF6">CC</div>
         <div class="who"><b>City Church</b><span>Staff</span></div>
@@ -1806,6 +1811,18 @@ function followUps(){
   });
   return items;
 }
+function openFollowUps(){
+  var tab,dest;
+  if(activeTab==='volunteers'){tab='volunteers';dest='first-timers';}
+  else if(activeTab==='citykids'){tab='citykids';dest='new-families';}
+  else {tab='overview';dest='people-to-see';}
+  if(activeTab!==tab)switchTab(tab);
+  var el=$(dest);
+  if(!el)return;
+  el.scrollIntoView({behavior:'smooth',block:'start'});
+  if(!el.hasAttribute('tabindex'))el.setAttribute('tabindex','-1');
+  try{el.focus({preventScroll:true});}catch(e){el.focus();}
+}
 function fillSidebarContext(){
   var label=$('side-context-label'),box=$('side-context');
   if(!label||!box)return;
@@ -1830,24 +1847,28 @@ function fillSidebarContext(){
     box.innerHTML=keys.slice(0,4).map(function(k,i){return sideRoleRow(getServiceColor(k).indexOf('var')===0?colors[i%colors.length]:getServiceColor(k),k,abs[k][li]||0);}).join('');
   }
   var items=followUps();
-  var title=$('follow-card')&&$('follow-card').querySelector('.t');
-  var copy=$('follow-copy'),em=$('follow-count'),bar=$('follow-bar');
+  var card=$('follow-card');
+  var title=card&&card.querySelector('.t');
+  var copy=$('follow-copy'),bar=$('follow-bar');
   if(activeTab==='volunteers'){
     var ft=((D.firstTimerNames||[])[li]||[]);
     var pending=ft.filter(function(f){return !ftAssignments[(f.pid||f.name)+'_'+D.labels[li]];}).length;
     if(title)title.innerHTML='First-timers<em id="follow-count">'+(pending?pending+' pending':ft.length+' this week')+'</em>';
     if(copy)copy.textContent=pending?pending+' still need a team this week.':(ft.length?'Every first-timer has a team.':'No first-time volunteers this week.');
     if(bar)bar.style.width=(ft.length?Math.round((ft.length-pending)/ft.length*100):0)+'%';
+    if(card)card.setAttribute('aria-label','Open first-time volunteers');
   } else if(activeTab==='citykids'){
     var nf=((D.newFamiliesByWeek||[])[li]||[]);
     if(title)title.innerHTML='New families<em id="follow-count">'+(nf.length?nf.length+' today':'none')+'</em>';
     if(copy)copy.textContent=nf.length?nf.slice(0,3).map(function(f){return f.name;}).join(', ')+(nf.length>3?' +'+(nf.length-3):'')+' checked in for the first time.':'No new households this week.';
     if(bar)bar.style.width=Math.min(100,nf.length*25)+'%';
+    if(card)card.setAttribute('aria-label','Open new families');
   } else {
     var open=items.length;
     if(title)title.innerHTML='Follow-ups<em id="follow-count">'+(open?open+' open':'clear')+'</em>';
     if(copy)copy.textContent=open?items.slice(0,4).map(function(x){return x.name.split(' ')[0];}).join(', ')+' still need a person this week.':'Nobody is waiting on a follow-up.';
     if(bar)bar.style.width=Math.min(100,open?Math.max(20,100-open*12):100)+'%';
+    if(card)card.setAttribute('aria-label',open?'Open follow-ups, '+open+' open. People to see':'Open follow-ups. People to see');
   }
 }
 function latestKidsRooms(){
@@ -2942,7 +2963,7 @@ function renderContent(){
                 '<div style="font-size:20px;font-weight:750">'+fmt(D.attendance[li])+'</div></div></div>'+
             areaChart(D.labels,D.attendance,'people')+
           '</div>'+
-          '<div class="panel">'+
+          '<div class="panel" id="people-to-see" tabindex="-1">'+
             '<div class="panel-head"><span class="ph-title">People to see</span><span class="ph-meta">'+people.length+' this week</span></div>'+
             '<table><thead><tr><th>Person</th><th>Why</th><th>When</th><th>Status</th></tr></thead><tbody>'+seeRows+'</tbody></table>'+
           '</div>'+
@@ -3055,7 +3076,7 @@ function renderContent(){
       }).join('');
       ftListHtml=ftRows;
     }
-    ftListHtml='<div class="panel">'+
+    ftListHtml='<div class="panel" id="first-timers" tabindex="-1">'+
       '<div class="panel-head"><div><span class="ph-title">First-time volunteers</span><div class="panel-sub" style="margin:0">Next Step · First Serve slot</div></div><span class="ph-meta">'+ftTotal+' this week</span></div>'+
       (ftListHtml?'<table><thead><tr><th>Person</th><th>Panel</th><th>When</th><th>Status</th></tr></thead><tbody>'+ftListHtml+'</tbody></table>':'<div class="lrow" style="color:var(--muted);font-size:13px">No first-time volunteers in the latest '+(D.grouping==='monthly'?'month':'week')+'.</div>')+
     '</div>';
@@ -3318,7 +3339,7 @@ function renderContent(){
         (roomGrid?'<div class="rooms">'+roomGrid+'</div>':'<div class="lrow" style="color:var(--muted);font-size:13px">No room counts for this service.</div>')+
       '</div>'+
       '<div class="grid-2">'+
-        '<div class="panel">'+
+        '<div class="panel" id="new-families" tabindex="-1">'+
           '<div class="panel-head"><span class="ph-title">New families</span><span class="ph-meta">Households created</span></div>'+
           '<div class="week-tabs">'+nfWeekBtns+'</div>'+nfRows+
         '</div>'+
