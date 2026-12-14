@@ -169,7 +169,8 @@ function isAuthenticated(req) {
 // Planning Center calls POST /webhooks/pco/form-submission whenever a form is
 // submitted (webhook event people.v2.events.form_submission.created). We verify
 // the signature, read the submission back from PCO (GET only), and post the
-// "Ask God" / "Thank God" answers to a private Slack channel.
+// "Ask God" / "Thank God" answers to a private Slack channel. The same
+// endpoint also forwards Life Group Pastoral Reports to their own channel.
 // Setup steps: README.md → "Prayer requests to Slack".
 const PRAYER_FORMS = {
   "534490": { name: "Connect Card",        ask: "4186658", thank: "4186665" },
@@ -180,7 +181,26 @@ const SLACK_PRAYER_WEBHOOK_URL = _earlyEnv.SLACK_PRAYER_WEBHOOK_URL || process.e
 // Which forms are forwarded. Default: Connect Card only.
 const PRAYER_FORM_IDS = (_earlyEnv.PRAYER_FORM_IDS || process.env.PRAYER_FORM_IDS || "534490")
   .split(",").map(s => s.trim()).filter(id => PRAYER_FORMS[id]);
+// Life Group Pastoral Reports → their own Slack channel. Every answer is posted,
+// in form order. Off until SLACK_LG_REPORTS_WEBHOOK_URL is set.
+const LG_REPORT_FORMS = {
+  "1155111": { name: "Life Group Pastoral Report", fields: [
+    ["9136863", "⛪ *Sunday participation*"],
+    ["9136860", "🤝 *Care needs*"],
+    ["9136861", "🙏 *How to pray*"],
+    ["9136862", "🎉 *What to celebrate*"],
+  ] },
+};
+const SLACK_LG_REPORTS_WEBHOOK_URL = _earlyEnv.SLACK_LG_REPORTS_WEBHOOK_URL || process.env.SLACK_LG_REPORTS_WEBHOOK_URL || null;
+// Every form this webhook forwards, and where each one goes.
+const FORWARDED_FORM_IDS = (SLACK_PRAYER_WEBHOOK_URL ? PRAYER_FORM_IDS : [])
+  .concat(SLACK_LG_REPORTS_WEBHOOK_URL ? Object.keys(LG_REPORT_FORMS) : []);
 const prayerSeen = new Map(); // submission id → timestamp, so PCO retries never double-post
+
+function formatChurchTime(iso) {
+  return new Date(iso || Date.now()).toLocaleString("en-US", { timeZone: CHURCH_CONFIG.timezone,
+    weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
 
 function verifyPcoSignature(rawBody, signature) {
   if (!PCO_WEBHOOK_SECRET || !signature) return false;
@@ -234,8 +254,8 @@ async function handlePrayerDelivery(delivery) {
   // The payload normally names the form; if it doesn't, try each forwarded form.
   const rel = sub.relationships && sub.relationships.form && sub.relationships.form.data;
   const payloadFormId = rel && rel.id ? String(rel.id) : null;
-  if (payloadFormId && !PRAYER_FORM_IDS.includes(payloadFormId)) return "other-form";
-  const candidates = payloadFormId ? [payloadFormId] : PRAYER_FORM_IDS;
+  if (payloadFormId && !FORWARDED_FORM_IDS.includes(payloadFormId)) return "other-form";
+  const candidates = payloadFormId ? [payloadFormId] : FORWARDED_FORM_IDS;
 
   let formId = null, full = null;
   for (const fid of candidates) {
@@ -244,6 +264,7 @@ async function handlePrayerDelivery(delivery) {
     if (r.status !== 404) throw new Error("PCO returned HTTP " + r.status + " reading submission " + subId);
   }
   if (!full) return "other-form";
+  if (LG_REPORT_FORMS[formId]) return postLgReport(subId, LG_REPORT_FORMS[formId], full);
 
   const cfg = PRAYER_FORMS[formId];
   const answers = { ask: [], thank: [] };
@@ -261,8 +282,7 @@ async function handlePrayerDelivery(delivery) {
   if (prayerSeen.size > 2000) prayerSeen.delete(prayerSeen.keys().next().value);
   if (!answers.ask.length && !answers.thank.length) return "no-prayer-content";
 
-  const when = new Date((full.data.attributes && full.data.attributes.created_at) || Date.now())
-    .toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const when = formatChurchTime(full.data.attributes && full.data.attributes.created_at);
   const header = "*" + slackEscape(personName || "Someone") + "* · " + cfg.name + " · " + when;
   const parts = [];
   if (answers.ask.length)   parts.push("🙏 *Ask God*\n" + slackQuote(answers.ask.join("\n")));
@@ -281,6 +301,39 @@ async function handlePrayerDelivery(delivery) {
   return "posted";
 }
 
+// Posts one Life Group Pastoral Report: the leader's name, then each answer.
+async function postLgReport(subId, cfg, full) {
+  const byField = {};
+  let personName = null;
+  for (const inc of full.included || []) {
+    if (inc.type === "Person") personName = (inc.attributes && inc.attributes.name) || personName;
+    if (inc.type !== "FormSubmissionValue") continue;
+    const fieldRel = inc.relationships && inc.relationships.form_field && inc.relationships.form_field.data;
+    const value = ((inc.attributes && inc.attributes.display_value) || "").trim();
+    if (fieldRel && value) (byField[fieldRel.id] = byField[fieldRel.id] || []).push(value);
+  }
+  prayerSeen.set(subId, Date.now());
+  if (prayerSeen.size > 2000) prayerSeen.delete(prayerSeen.keys().next().value);
+  const parts = cfg.fields.filter(([id]) => byField[id])
+    .map(([id, label]) => label + "\n" + slackQuote(byField[id].join("\n")));
+  if (!parts.length) return "no-report-content";
+
+  const when = formatChurchTime(full.data.attributes && full.data.attributes.created_at);
+  const header = "*" + slackEscape(personName || "A leader") + "* · " + cfg.name + " · " + when;
+  try {
+    await postToSlack(SLACK_LG_REPORTS_WEBHOOK_URL, {
+      text: "New pastoral report from " + (personName || "a Life Group leader"),
+      blocks: [{ type: "section", text: { type: "mrkdwn", text: header } }]
+        .concat(parts.map(t => ({ type: "section", text: { type: "mrkdwn", text: t } })))
+        .concat([{ type: "divider" }]),
+    });
+  } catch (e) {
+    prayerSeen.delete(subId); // let PCO's retry try again
+    throw e;
+  }
+  return "posted-lg-report";
+}
+
 function handlePcoFormWebhook(req, res) {
   const chunks = [];
   let size = 0, tooBig = false;
@@ -288,8 +341,8 @@ function handlePcoFormWebhook(req, res) {
   req.on("end", async () => {
     const reply = (code, obj) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
     if (tooBig) return reply(413, { error: "Payload too large" });
-    if (!PCO_WEBHOOK_SECRET || !SLACK_PRAYER_WEBHOOK_URL || !savedCreds) {
-      console.log("⚠ Prayer webhook called but PCO_WEBHOOK_SECRET / SLACK_PRAYER_WEBHOOK_URL / PCO credentials are not all set");
+    if (!PCO_WEBHOOK_SECRET || !(SLACK_PRAYER_WEBHOOK_URL || SLACK_LG_REPORTS_WEBHOOK_URL) || !savedCreds) {
+      console.log("⚠ Form webhook called but PCO_WEBHOOK_SECRET / a Slack webhook URL / PCO credentials are not all set");
       return reply(503, { error: "Prayer webhook is not configured" });
     }
     const raw = Buffer.concat(chunks);

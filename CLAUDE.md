@@ -80,7 +80,7 @@ PCO allows corrections to headcounts. We keep only the **latest record per `(eve
 | `/status` | GET | Check if credentials are set |
 | `/data?weeks=N&refresh=1` | GET | Aggregated dashboard data (cache-aware) |
 | `/progress` | GET | SSE stream for real-time pipeline progress |
-| `/webhooks/pco/form-submission` | POST | PCO webhook receiver: posts Connect Card "ASK God" / "Thank God" answers to Slack. HMAC-verified, sits before the staff login |
+| `/webhooks/pco/form-submission` | POST | PCO webhook receiver: posts Connect Card "ASK God" / "Thank God" answers to the prayer channel and Life Group Pastoral Reports to their own channel. HMAC-verified, sits before the staff login |
 | `/debug` | GET | Raw service types, plans, team members samples |
 | `/debug-checkins` | GET | Full Check-Ins API explorer |
 | `/debug-volunteers` | GET | Team member inspector |
@@ -138,6 +138,7 @@ SKIP_TLS_VERIFY=1
 SLACK_PRAYER_WEBHOOK_URL=   # Slack incoming webhook for the private prayer channel
 PCO_WEBHOOK_SECRET=         # Authenticity Secret of the PCO webhook subscription
 PRAYER_FORM_IDS=534490      # optional; add 503695 for the standalone Ask God / Thank God form
+SLACK_LG_REPORTS_WEBHOOK_URL=   # optional; Slack incoming webhook for #lg-pastoral-reports (form IDs in LG_REPORT_FORMS)
 ```
 
 Form and field IDs for the prayer webhook live in `PRAYER_FORMS` in server.js.

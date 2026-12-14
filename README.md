@@ -58,3 +58,12 @@ This needs the deployed (public) copy of the dashboard — Planning Center can't
 To also forward the standalone "Ask God / Thank God" form, add `PRAYER_FORM_IDS=534490,503695`.
 
 Treat the Slack webhook URL like a password: anyone who has it can post to the channel.
+
+### Life Group Pastoral Reports
+
+The same webhook also forwards every **Life Group Pastoral Report - 2027** submission (form `1155111`) to its own channel, with the leader's name and all four answers. To turn it on:
+
+1. **Slack:** in the same Slack app → **Incoming Webhooks** → **Add New Webhook to Workspace** → pick `#lg-pastoral-reports`. Copy that new URL (each channel has its own).
+2. **Render → Environment:** add `SLACK_LG_REPORTS_WEBHOOK_URL=<that URL>` and redeploy.
+
+No Planning Center change is needed: the existing subscription already fires for every form. For a new season's form, add its form and field IDs to `LG_REPORT_FORMS` in server.js.
