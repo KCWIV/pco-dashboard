@@ -165,6 +165,8 @@ function isAuthenticated(req) {
   return activeSessions.has(cookies.session);
 }
 
+const { lookupSubmitterEmail, emailBlocks, serveComposePage } = require("./src/email-compose");
+
 // ── Prayer requests → Slack (PCO webhook receiver) ───────────────────────────
 // Planning Center calls POST /webhooks/pco/form-submission whenever a form is
 // submitted (webhook event people.v2.events.form_submission.created). We verify
@@ -287,11 +289,13 @@ async function handlePrayerDelivery(delivery) {
   const parts = [];
   if (answers.ask.length)   parts.push("🙏 *Ask God*\n" + slackQuote(answers.ask.join("\n")));
   if (answers.thank.length) parts.push("🙌 *Thank God*\n" + slackQuote(answers.thank.join("\n")));
+  const email = await lookupSubmitterEmail(full, pcoFetch);
   try {
     await postToSlack(SLACK_PRAYER_WEBHOOK_URL, {
       text: "New prayer card from " + (personName || "someone"),
       blocks: [{ type: "section", text: { type: "mrkdwn", text: header } }]
         .concat(parts.map(t => ({ type: "section", text: { type: "mrkdwn", text: t } })))
+        .concat(emailBlocks(email))
         .concat([{ type: "divider" }]),
     });
   } catch (e) {
@@ -320,11 +324,13 @@ async function postLgReport(subId, cfg, full) {
 
   const when = formatChurchTime(full.data.attributes && full.data.attributes.created_at);
   const header = "*" + slackEscape(personName || "A leader") + "* · " + cfg.name + " · " + when;
+  const email = await lookupSubmitterEmail(full, pcoFetch);
   try {
     await postToSlack(SLACK_LG_REPORTS_WEBHOOK_URL, {
       text: "New pastoral report from " + (personName || "a Life Group leader"),
       blocks: [{ type: "section", text: { type: "mrkdwn", text: header } }]
         .concat(parts.map(t => ({ type: "section", text: { type: "mrkdwn", text: t } })))
+        .concat(emailBlocks(email))
         .concat([{ type: "divider" }]),
     });
   } catch (e) {
@@ -1976,6 +1982,9 @@ const server = http.createServer(async (req, res) => {
   }
 
   // ── Staff login system ──────────────────────────────────────────────────────
+  // Opens Gmail from the Slack card button (public: Slack users may not be signed in)
+  if (req.method === "GET" && parsed.pathname === "/email-compose") return serveComposePage(res);
+
   if (req.method === "POST" && parsed.pathname === "/login") {
     let body = "";
     req.on("data", d => (body += d));
