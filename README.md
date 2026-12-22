@@ -57,6 +57,8 @@ This needs the deployed (public) copy of the dashboard — Planning Center can't
 
 To also forward the standalone "Ask God / Thank God" form, add `PRAYER_FORM_IDS=534490,503695`.
 
+Each card also shows the submitter's primary email from their Planning Center profile, with an **Email in Gmail** button. It opens a new draft to that person: in the Gmail app on phones, or in Gmail on the web on computers. The button uses Render's automatic `RENDER_EXTERNAL_URL`; without it, it links straight to Gmail on the web.
+
 Treat the Slack webhook URL like a password: anyone who has it can post to the channel.
 
 ### Life Group Pastoral Reports
