@@ -1982,7 +1982,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // ── Staff login system ──────────────────────────────────────────────────────
-  // Opens Gmail from the Slack card button (public: Slack users may not be signed in)
+  // Opens Gmail from the button on older Slack cards (public: Slack users may not be signed in)
   if (req.method === "GET" && parsed.pathname === "/email-compose") return serveComposePage(res);
 
   if (req.method === "POST" && parsed.pathname === "/login") {

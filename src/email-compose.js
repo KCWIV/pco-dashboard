@@ -1,7 +1,6 @@
-// ── "Email" button on Slack form cards ───────────────────────────────────────
-// Looks up the submitter's email in Planning Center (GET only) and builds the
-// Slack blocks for it. The button opens /email-compose on this server, which
-// hands off to the Gmail app on phones or a Gmail draft on computers.
+// ── Submitter email on Slack form cards ──────────────────────────────────────
+// Looks up the submitter's email in Planning Center (GET only) and shows it as
+// a link that opens a new message in the device's default mail app.
 
 const EMAIL_RE = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
 
@@ -25,30 +24,16 @@ async function lookupSubmitterEmail(full, fetcher) {
   }
 }
 
-// The address goes after "#", which browsers never send to the server, so it
-// stays out of request logs. RENDER_EXTERNAL_URL is set automatically by Render.
-function composeUrl(email, baseUrl = process.env.RENDER_EXTERNAL_URL) {
-  const to = encodeURIComponent(email);
-  return baseUrl
-    ? baseUrl.replace(/\/+$/, "") + "/email-compose#" + to
-    : "https://mail.google.com/mail/?view=cm&fs=1&to=" + to;
-}
-
-function emailBlocks(email, baseUrl) {
+function emailBlocks(email) {
   if (!email) return [];
-  return [
-    { type: "section", text: { type: "plain_text", text: "✉️ " + email, emoji: true } },
-    { type: "actions", elements: [{
-      type: "button",
-      action_id: "email_submitter",
-      text: { type: "plain_text", text: "Email in Gmail" },
-      url: composeUrl(email, baseUrl),
-    }] },
-  ];
+  const mailto = "mailto:" + encodeURIComponent(email).replace("%40", "@");
+  const label = email.replace(/&/g, "&amp;");
+  return [{ type: "section", text: { type: "mrkdwn", text: "✉️ <" + mailto + "|" + label + ">" } }];
 }
 
-// Public page (Slack users may not be signed in to the dashboard). It holds no
-// data: everything it uses comes from the link that opened it.
+// Kept only for cards posted in December 2026, whose "Email in Gmail" button
+// links here. Public (Slack users may not be signed in) and holds no data:
+// everything it uses comes from the link that opened it.
 const COMPOSE_PAGE = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>Open Gmail</title>
@@ -91,4 +76,4 @@ function serveComposePage(res) {
   res.end(COMPOSE_PAGE);
 }
 
-module.exports = { lookupSubmitterEmail, composeUrl, emailBlocks, serveComposePage };
+module.exports = { lookupSubmitterEmail, emailBlocks, serveComposePage };
