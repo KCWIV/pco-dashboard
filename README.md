@@ -1,60 +1,49 @@
-# Church Health Dashboard — Planning Center
+# City Church Chicago — Planning Center Health Dashboard
 
-A local dashboard for tracking volunteer health and attendance from Planning Center.
+A church health dashboard and Planning Center → Slack prayer webhook middleware built on zero-dependency Node.js (with native SQLite caching on Node 22.5+).
 
-## Setup (2 minutes)
+## Quick Start
 
-### Requirements
-- [Node.js](https://nodejs.org/) (v14 or newer — most Macs/PCs already have it)
+```bash
+node server.js
+```
 
-### Run it
+Open **http://localhost:3000**.
 
-1. Unzip this folder somewhere on your computer
-2. Open Terminal (Mac) or Command Prompt (Windows)
-3. Navigate to the folder:
-   ```
-   cd pco-dashboard
-   ```
-4. Start the server:
-   ```
-   node server.js
-   ```
-5. Open your browser to: **http://localhost:3000**
+Run automated tests:
 
-### Connect Planning Center
+```bash
+npm test
+```
 
-1. Go to https://api.planningcenteronline.com/oauth/applications
-2. Scroll to **Personal Access Tokens** → click **Create one now**
-3. Give it a name (e.g. "Health Dashboard") and copy the **Application ID** and **Secret**
-4. Paste both into the dashboard's connect modal
+## Key Views
 
-Your credentials are stored only in memory and are never written to disk.
+- **Home** — Who was in the building on any Sunday, three follow-ups to start with, the last eight Sundays, and the rest of that Sunday.
+- **Follow-ups** — New families, first-time volunteers, volunteers gone quiet, missing kids and birthdays, with `Done` / `Snooze`.
+- **Attendance & Growth** — Weekly and normalized **Monthly Avg-per-Sunday** trends, Decisions, and PCO People congregation growth.
+- **City Kids** — Room headcounts (never check-ins), room capacity, new families, and missing kids. `KUEST Team` is not counted as kids.
+- **Volunteers & Teams** — Confirmed-only volunteer metrics, Position Fill Rate vs Declines/Unanswered, Burnout Watch, Serve Team Health with Team Leaders, and Volunteer Directory.
+- **Life Groups** — Year-aware seasons, Connection Rate, year-scoped Active DNR, PCO Group Tag filtering, and group attendance drawers.
+- **Birthdays** — Filtered to Core Community (Volunteers & Life Group members) by default with accurate ages and PCO links.
+- **Reports Hub** — Print/PDF Leadership Report for any Sunday in the past 52 weeks (including Easter), City Kids YTD Report, New Profiles Report, and CSV exports.
+- **Search or ask (`⌘K`)** — Finds people, teams and groups, or asks the role-gated plain-English assistant over the synced cache with audit logging.
+- **Settings** — Edit City Kids room capacities, shadow teams, team categories, and view system/audit logs.
 
-## Stopping the server
-Press `Ctrl+C` in the terminal window.
+## Prayer Requests to Slack (Render Middleware)
 
-## Tabs
-- **Overview** — at-a-glance stats + 8-week attendance & volunteer charts
-- **Volunteers** — show-up rate, declines, blockouts, first-timers, multi-service volunteers
-- **Attendance** — weekly breakdown table + trend chart
-- **Teams** — per-team coverage cards with color-coded health indicators
+`POST /webhooks/pco/form-submission` stays hosted on Render ahead of staff authentication. Every Connect Card submission is HMAC-verified, read back from Planning Center (`GET` only), deduplicated in SQLite so retries never double-post, and forwarded to Slack if "Ask God" or "Thank God" has content.
 
-## Prayer requests to Slack
+Each card also shows the submitter's primary email from their Planning Center profile. Tapping the address opens a new message in the device's default mail app.
 
-Every time someone submits the **Connect Card** in Planning Center, the server posts their "ASK God" and "Thank God" answers to a private Slack channel. Cards with neither answer filled in are skipped.
+Required Render environment variables:
 
-This needs the deployed (public) copy of the dashboard — Planning Center can't reach `localhost`.
-
-1. **Slack:** go to https://api.slack.com/apps → Create New App → From scratch → **Incoming Webhooks** → turn on → **Add New Webhook to Workspace** → pick the private prayer channel. Copy the webhook URL.
-2. **Planning Center:** go to https://api.planningcenteronline.com/webhooks → add a subscription with URL `https://<your-dashboard-host>/webhooks/pco/form-submission` and tick only **people.v2.events.form_submission.created**. Open the new subscription and copy its **Authenticity Secret**.
-3. **Hosting (Render → Environment):** add
-   ```
-   SLACK_PRAYER_WEBHOOK_URL=<the Slack webhook URL>
-   PCO_WEBHOOK_SECRET=<the Authenticity Secret>
-   ```
-   and redeploy.
-4. Submit a test Connect Card with something in "ASK God". It should appear in Slack within a few seconds.
-
-To also forward the standalone "Ask God / Thank God" form, add `PRAYER_FORM_IDS=534490,503695`.
-
-Treat the Slack webhook URL like a password: anyone who has it can post to the channel.
+```
+PCO_APP_ID=...
+PCO_SECRET=...
+DASHBOARD_PASSWORD=...        # or STAFF_USERS for per-staff roles (admin / ministry_lead / staff)
+SLACK_PRAYER_WEBHOOK_URL=...
+PCO_WEBHOOK_SECRET=...
+PRAYER_FORM_IDS=534490
+SLACK_LG_REPORTS_WEBHOOK_URL=...   # optional: forwards Life Group Pastoral Reports to their own channel
+DATA_DIR=/var/data            # optional: attach a Render Persistent Disk to preserve SQLite across deploys
+```
